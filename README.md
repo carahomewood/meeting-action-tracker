@@ -2,7 +2,7 @@
 
 As volunteer treasurer for a charity that runs school debating tournaments across New Zealand, I saw how much work landed on the president after each weekly meeting. Someone had to read back through the minutes, work out who had agreed to what, chase deadlines and remember which decisions needed another discussion.
 
-I built a tracker that turns Google Docs minutes into a review queue in Google Sheets. Once the committee has checked the assignments, the tracker can email each person their tasks, remind them about deadlines and bring deferred decisions back to the president. It also saves planning advice for next year’s organisers.
+I built a tracker that turns Google Docs minutes into a review queue in Google Sheets. Once the committee has checked the assignments, the tracker can email each person their tasks, remind them about deadlines and bring deferred decisions back to the president. It also saves planning advice for next year’s organisers, so we don't lose organisational knowledge when council roles change hands.
 
 ## From a meeting to a reminder
 
@@ -25,7 +25,7 @@ Jo already sent the results, so that sentence should create no new task. Recogni
 
 1. **Select the minutes.** A committee member opens the Council Operations menu in Sheets and selects a Google Doc by name. Apps Script searches the configured Drive folder, identifies the meeting date and checks the processing log to avoid importing the same document twice.
 2. **Extract candidate records.** Apps Script sends the minutes, meeting date and active members’ names and roles to GPT-OSS-20B through the Groq API. A JSON schema defines the fields for actions, follow-ups and notes, including a supporting quotation and model confidence.
-3. **Review the proposed work.** The Pending Approval sheet puts the description, owner, email, deadline and flags alongside the source text and document link. The reviewer can correct the row, approve it or reject it. Shared and unmatched owners need manual routing. The default deadline is configurable and starts at seven days after the meeting.
+3. **Review the proposed work.** The Pending Approval sheet puts the description, owner, email, deadline and flags alongside the source text and document link. The reviewer can correct the row, approve it or reject it. Shared and unmatched owners need manual routing. The default deadline is configurable and starts at seven days after the meeting. This keeps a human in the loop, ideally we can eventually remove the review gate. 
 4. **Notify the right people.** A menu command groups newly approved tasks into one email per recipient and records when each notification was sent. An optional daily trigger checks upcoming and overdue tasks. Completed and cancelled tasks are skipped.
 5. **Bring decisions back.** An optional Tuesday email lists follow-ups due for discussion. The president can mark them resolved, dismiss them or carry them forward with a new meeting date. Old items left at “To revisit” expire so the list stays manageable.
 
