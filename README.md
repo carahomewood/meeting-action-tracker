@@ -1,68 +1,114 @@
 # Meeting action tracker
 
-A Google Apps Script project for tracking volunteer committee work. It extracts outstanding tasks, future decisions and reusable planning notes from meeting minutes.
+As volunteer treasurer for a charity that runs school debating tournaments across New Zealand, I saw how much work landed on the president after each weekly meeting. Someone had to read back through the minutes, work out who had agreed to what, chase deadlines and remember which decisions needed another discussion.
 
-As a volunteer treasurer, I saw how much time the president spent following up after weekly meetings. I built a workflow to collect commitments in one place and send each person a consolidated email.
+I built a tracker that turns Google Docs minutes into a review queue in Google Sheets. Once the committee has checked the assignments, the tracker can email each person their tasks, remind them about deadlines and bring deferred decisions back to the president. It also saves planning advice for next year’s organisers.
 
-**[Try a fictional meeting](examples/walkthrough.md) · [Install the tracker](docs/setup.md) · [Read the evaluation](docs/evaluation.md)**
+## From a meeting to a reminder
 
-The full [spreadsheet-bound application](src/) includes approval, notifications, time-based reminders and a resumable evaluation runner. A separate [standalone demo](examples/standalone/Demo.gs) runs without spreadsheet or email access. All sample records are fictional.
+Here’s a fictional example of what a minute-taker might write under **Regionals**.
 
-## From minutes to reminders
+> Jo sent last year’s results to schools. Jo will email the entry form by 9 May and Sam will collect replies. Once the venue confirms capacity, we’ll decide whether to open a waitlist. Last year the lift was locked when registration opened. For future events, check step-free access before registration.
+
+That paragraph contains three different kinds of information. Here’s how the tracker is designed to handle each one.
+
+| What the minutes say | Where it goes | What happens next |
+| --- | --- | --- |
+| Jo will email the form by 9 May | Pending Approval → Action Register | The reviewer checks Jo’s email and the stated deadline. |
+| Sam will collect replies | Pending Approval → Action Register | The tracker proposes a default deadline and flags it for review. Jo’s deadline applies only to Jo. |
+| The waitlist decision depends on venue capacity | Pending Approval → Meeting Follow-ups | The president gets a reminder to revisit the decision at the scheduled meeting. |
+| Check step-free access before registration | Council Notes → Regionals/convenors | Future organisers can find the recommendation when planning another event. |
+
+Jo already sent the results, so that sentence should create no new task. Recognising completed work reliably turned out to be one of the harder parts of the project.
+
+## How it works
+
+1. **Select the minutes.** A committee member opens the Council Operations menu in Sheets and selects a Google Doc by name. Apps Script searches the configured Drive folder, identifies the meeting date and checks the processing log to avoid importing the same document twice.
+2. **Extract candidate records.** Apps Script sends the minutes, meeting date and active members’ names and roles to GPT-OSS-20B through the Groq API. A JSON schema defines the fields for actions, follow-ups and notes, including a supporting quotation and model confidence.
+3. **Review the proposed work.** The Pending Approval sheet puts the description, owner, email, deadline and flags alongside the source text and document link. The reviewer can correct the row, approve it or reject it. Shared and unmatched owners need manual routing. The default deadline is configurable and starts at seven days after the meeting.
+4. **Notify the right people.** A menu command groups newly approved tasks into one email per recipient and records when each notification was sent. An optional daily trigger checks upcoming and overdue tasks. Completed and cancelled tasks are skipped.
+5. **Bring decisions back.** An optional Tuesday email lists follow-ups due for discussion. The president can mark them resolved, dismiss them or carry them forward with a new meeting date. Old items left at “To revisit” expire so the list stays manageable.
+
+**Notes take a shorter route.** Apps Script checks the category, confidence range and whether the quoted text appears in the minutes. It skips duplicate descriptions within a category and saves valid notes directly, without approval. A matching quote establishes that the passage exists. It cannot guarantee that the model summarised it accurately.
+
+## Architecture
 
 ```mermaid
 flowchart TD
-  A[Google Docs minutes] --> B[Apps Script and Groq]
-  B --> C[Validate structured output]
-  C --> D[Review actions and follow-ups]
-  D --> E[Action register]
-  D --> F[Weekly follow-ups]
-  E --> G[Email reminders]
-  C --> H[Notes by topic]
+    A[Google Docs minutes] --> B[Apps Script import]
+    B --> C[Groq structured extraction]
+    C --> D[Actions and follow-ups]
+    C --> E[Check note evidence and category]
+    D --> F{Committee review}
+    F -->|Approve action| G[Action Register]
+    F -->|Approve follow-up| H[Meeting Follow-ups]
+    F -->|Reject| I[Record rejection]
+    G --> J[Task emails and reminders]
+    H --> K[Tuesday email to president]
+    E -->|Valid and distinct| L[Council Notes]
 ```
 
-## Evaluation and prompt refinement
+The model interprets informal language. Apps Script handles directory lookups, date arithmetic, approval state, duplicate checks and delivery. That division lets me change the extraction prompt without rewriting the reminder system.
 
-**I prioritised recall because a missed responsibility can go unnoticed until a deadline passes.** A reviewer can usually dismiss an extra suggestion in seconds. Sending a reminder to the wrong person carries a different cost, so I also checked owner accuracy separately.
+## How I evaluated the tracker
 
-I built a manually reviewed golden set from four development meetings, with 43 actions, 12 follow-ups and 23 notes. Across five prompt versions, I used missed items and false positives to refine how the model handled shorthand assignments, completed work and deferred decisions. I also removed real assignments from a prompt example after the model copied them into an unrelated meeting.
+**I prioritised recall because a missed task can stay invisible until the deadline passes.** A reviewer can dismiss an extra suggestion. An email assigning work to the wrong person can also damage trust, so I measured owner accuracy separately.
 
-I tracked precision, recall and F1, then added F2 to give recall more weight. Action recall measures how many of the 43 expected responsibilities the model returned as actions. Overall scores cover all 78 expected records.
+I built a manually reviewed reference dataset, or *golden set*, from four development meetings. It contained **43 actions, 12 follow-ups and 23 notes**, plus 40 examples of passages that should produce no record. I reserved a fifth meeting for a later holdout evaluation.
 
-| Development run | Actions found | Action recall | Overall recall | Overall F2 |
-| --- | ---: | ---: | ---: | ---: |
-| v1 · baseline | 31/43 | 72.1% | 59.0% | 58.4% |
-| v5 · first run | 38/43 | 88.4% | 74.4% | 68.6% |
-| v5b · repeat | 23/43 | 53.5% | 53.8% | 48.8% |
-| v5c · repeat | 30/43 | 69.8% | 60.3% | 54.9% |
+The evaluation runner uses the same extractor as the tracker and writes predictions to a separate spreadsheet. It saves the configuration and raw JSON so I can inspect errors and resume interrupted runs without processing completed meetings again.
 
-## What I learned
+For the primary scores, I matched each prediction to at most one reference item from the same meeting with the same type and core meaning. I measured precision and recall, then used F2 to give recall more weight. I also reviewed split tasks and work that appeared in the wrong category. A responsibility filed as a note is still visible, but it won’t generate a task reminder.
 
-The first v5 run found seven more actions than the baseline. When I repeated v5 with the same inputs and settings, **only 22 of the 43 expected actions appeared in all three runs**. I ran v1 only once, so the comparison cannot establish a consistent improvement from prompt changes alone.
+### Five prompt versions and two repeat runs
 
-One run assigned a task to someone other than the person named in the supporting quote. I kept human review before notifications and proposed [minute-taking conventions](docs/meeting-minutes.md) to make responsibility clearer. The effect of those conventions remains unmeasured.
+I revised the prompt after reviewing errors such as completed work returning as a task and shorthand assignments going missing. In v1, the model copied four policy examples from the prompt into an unrelated meeting. Removing those examples stopped that error in v2, but the model then missed all five real assignments when the list appeared. Later versions used fictional examples and more explicit instructions for reading lists.
 
-Read the [evaluation and scoring decisions](docs/evaluation.md).
+| Run | Actions found | Action recall | Overall precision | Overall recall | Overall F2 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| v1 · baseline | 31/43 | 72.1% | 56.1% | 59.0% | 58.4% |
+| v2 · remove real examples | 24/43 | 55.8% | 55.4% | 46.2% | 47.7% |
+| v3 · fictional example | 28/43 | 65.1% | 58.0% | 51.3% | 52.5% |
+| v4 · broader extraction | 37/43 | 86.0% | 47.5% | 73.1% | 66.0% |
+| v5 · verify proposed actions | 38/43 | 88.4% | 52.3% | 74.4% | 68.6% |
+| v5b · same configuration | 23/43 | 53.5% | 35.6% | 53.8% | 48.8% |
+| v5c · same configuration | 30/43 | 69.8% | 40.5% | 60.3% | 54.9% |
 
-## Run the extraction demo
+These are raw development results before spreadsheet validation or human review. Only v5 was repeated. The first v5 run found seven more actions than v1, but the repeats show why I can’t claim a consistent improvement of that size. [More on scoring and limitations](docs/evaluation.md)
 
-1. Create a separate project at [Google Apps Script](https://script.google.com/). Replace the starter code in Code.gs with [Demo.gs](examples/standalone/Demo.gs).
-2. In Project Settings, add a script property named `GROQ_API_KEY` with your own Groq API key. Keep the key out of source control.
-3. Run `runDemo` and authorise the external request. This uses your Groq quota. Inspect the execution log and compare the result with the [walkthrough](examples/walkthrough.md).
+## What I learnt
 
-The demo adapts the saved v5 prompt, schema and request code. It uses a generic committee description, a fictional directory and a fixed date. The original model ID is `openai/gpt-oss-20b`. Running the demo requires access to that model. This example illustrates extraction only. It does not reproduce the private evaluation.
+- **A strong first run can hide inconsistent behaviour.** Only 22 of 43 expected actions appeared as actions in all three v5 runs. The same five policy assignments came through as actions, then as notes, then disappeared entirely.
+- **The supporting quote matters during review.** One run assigned a sponsorship task to the treasurer even though the quote named the president. I kept approval before notifications so the reviewer can check the proposed recipient against the minutes.
+- **The way people write minutes is part of the design.** A heading like “Assigned policy reviews” clarifies what a list of names means without asking volunteers to label every sentence. I wrote [minute-taking guidelines](docs/meeting-minutes.md) and would measure their effect on both missed tasks and time spent writing minutes.
 
-## Where to look in the code
+The next question is whether the tracker reduces the president’s workload after accounting for review and corrections. I haven’t measured time savings yet.
 
-| Component | Responsibility |
+## Repository structure
+
+| Area | Files |
 | --- | --- |
-| [Setup](src/Setup.gs) and [shared helpers](src/Code.gs) | Create registers, read settings and add the spreadsheet menu |
-| [Prompt](src/Prompt.gs) and [extractor](src/Extraction.gs) | Supply the meeting context, request structured JSON and handle API errors |
-| [Processing](src/MeetingProcessor.gs) and [validation](src/Validation.gs) | Check document history, prepare review rows, validate note quotations and apply default deadlines |
-| [Approval](src/Approval.gs) | Record decisions and move approved items to the appropriate register |
-| [Notifications](src/Notifications.gs) and [triggers](src/Triggers.gs) | Group task notifications by recipient, check deadlines and send Tuesday follow-ups |
-| [Evaluation](src/Evaluation.gs) | Snapshot the configuration, cache results and resume interrupted runs |
+| Spreadsheet setup, menu and shared helpers | [Setup.gs](src/Setup.gs) · [Code.gs](src/Code.gs) |
+| Document import and processing history | [MeetingProcessor.gs](src/MeetingProcessor.gs) |
+| Prompt, JSON schema and Groq request | [Prompt.gs](src/Prompt.gs) · [Extraction.gs](src/Extraction.gs) |
+| Validation and human review | [Validation.gs](src/Validation.gs) · [Approval.gs](src/Approval.gs) |
+| Email delivery and scheduling | [Notifications.gs](src/Notifications.gs) · [Triggers.gs](src/Triggers.gs) |
+| Repeatable extraction runs | [Evaluation.gs](src/Evaluation.gs) |
 
-## Limits
+## Try it yourself
 
-A matching quotation can still be paired with the wrong person. Review the task, email and source together. Shared and unmatched owners need manual routing. The development evaluation measures raw extraction before review. The public setup helper uses fictional data and has not been exercised against live Google services.
+### Run the standalone extraction demo
+
+The [fictional meeting walkthrough](examples/walkthrough.md) includes the input and expected behaviour. You can read it without an API key.
+
+1. Create a new [Google Apps Script project](https://script.google.com/) and replace the starter code with [Demo.gs](examples/standalone/Demo.gs).
+2. Under **Project Settings → Script Properties**, add `GROQ_API_KEY` with your own key. The demo requires access to `openai/gpt-oss-20b` and uses your API quota.
+3. Run `runDemo()`, authorise the external request and open the execution log. Check whether the model separates Jo’s task from Sam’s, preserves the waitlist dependency and leaves out the completed work.
+
+The demo sends fictional content to Groq and logs JSON. It needs no spreadsheet or email access.
+
+### Run the complete workflow
+
+Follow the [spreadsheet setup guide](docs/setup.md) in a fresh project. The full tracker starts in test mode, which redirects email but still writes to the registers. The public setup helper has not been tested against live Google services.
+
+The repository contains fictional examples and aggregate results. Private minutes, member directories, evaluation workbooks and credentials are excluded. When you process a document, its text goes to Groq along with active members’ names and roles.
